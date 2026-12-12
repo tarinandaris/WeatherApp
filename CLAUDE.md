@@ -31,8 +31,16 @@ OpenWeatherMap integration, and a Blazor WebAssembly front-end (`Weather.Client`
 - Controllers are thin: inject `IMediator`, build the request, call `_mediator.Send(...)`, map the result to an HTTP response. No business logic.
 - Register every new repository/service in `Weather/Program.cs`.
 
+## Packages per project
+- `Weather.Domain`: no packages.
+- `Weather.Application`: `MediatR`, `FluentValidation.DependencyInjectionExtensions`.
+- `Weather.Infrastructure`: `Microsoft.EntityFrameworkCore.Sqlite` only. Do not add `EntityFramework` (EF6) or `Microsoft.EntityFrameworkCore.InMemory` here.
+- `Weather.Test`: xUnit, `Moq`, `Microsoft.EntityFrameworkCore.InMemory`, `Microsoft.AspNetCore.Mvc.Testing`.
+
 ## CQRS
-- Query: `GetXxxQuery` in `Queries/` + `GetXxxQueryHandler` in `Handlers/`, returns a DTO (or list of DTOs).
+- Query: `GetXxxQuery` in `Queries/` + `GetXxxQueryHandler` in `Handlers/`, returns a DTO or a `List<XxxDto>`.
+- Use `List<T>`, not `IReadOnlyList<T>`, in query and handler signatures (e.g. `IRequest<List<CountryDto>>`).
+- A query without parameters is a one-line class: `public class GetCountriesQuery : IRequest<List<CountryDto>> { }`.
 - Command: `CreateXxxCommand` in `Commands/` + `CreateXxxCommandHandler` in `Handlers/`, returns the new ID (`Guid`).
 - When a resource is not found, the handler returns `null` and the controller returns `404 NotFound()`.
 - POST endpoints return `201 Created` with `{ id }`.
@@ -76,8 +84,20 @@ OpenWeatherMap integration, and a Blazor WebAssembly front-end (`Weather.Client`
 - Query / command: `GetXxxQuery`, `CreateXxxCommand`
 - Handler: `GetXxxQueryHandler`, `CreateXxxCommandHandler`
 - DTO: `XxxDto` (in namespace `Weather.Application.DTOS`)
+- Exceptions to the `Dto` suffix: models for external weather data are named after their source:
+  `ExternalWeatherData` (Application, `DTOS/`, data returned by `IWeatherService`) and
+  `OpenWeatherMapResponse` (Infrastructure, `Services/`, raw OpenWeatherMap JSON).
 - Interface: `IXxx`, repository: `IXxxRepository` / `XxxRepository`
 - Async method: `XxxAsync`, always taking a `CancellationToken`
+
+## Front-end (`Weather.Client`, Blazor WebAssembly)
+- `Pages/WeatherPage.razor` (`/weather`) holds the whole workflow: country dropdown → city dropdown → weather metrics → save-note form with success/error feedback.
+- JSON models for API responses are plain classes inside the page's `@code` block (`CountryItem`, `CityItem`, `WeatherItem`, ...), not a shared project.
+- `Pages/Home.razor` (`/`) is only a landing page with a button to `/weather`. The nav menu has a single **Weather** link.
+- Use the injected `HttpClient` (base address from `ApiBaseUrl`); show API errors (`ProblemDetails`) to the user instead of throwing.
+
+## Git
+- `.gitignore` excludes `bin/`, `obj/`, `.vs/`, `*.user`, test results and `*.db` (`weather.db`). Never commit these.
 
 ## Testing (`Weather.Test`, xUnit)
 - All tests run offline, with no network calls.
