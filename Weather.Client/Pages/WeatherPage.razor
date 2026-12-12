@@ -1,0 +1,238 @@
+﻿@page "/weather"
+@inject HttpClient Http
+
+<PageTitle>Weather</PageTitle>
+
+<h1>Weather</h1>
+
+@if (errorMessage != null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <label class="form-label">Country</label>
+        <select class="form-select" @onchange="OnCountryChanged">
+            <option value="">-- Select country --</option>
+            @foreach (var country in countries)
+            {
+                <option value="@country.Code">@country.Name</option>
+            }
+        </select>
+    </div>
+
+    <div class="col-md-4">
+        <label class="form-label">City</label>
+        <select class="form-select" @onchange="OnCityChanged" disabled="@(cities.Count == 0)">
+            <option value="">-- Select city --</option>
+            @foreach (var city in cities)
+            {
+                <option value="@city.Name">@city.Name</option>
+            }
+        </select>
+    </div>
+</div>
+
+@if (isLoadingWeather)
+{
+    <p><em>Loading weather...</em></p>
+}
+else if (weather != null)
+{
+    <table class="table table-bordered w-auto">
+        <tbody>
+            <tr><th>Location</th><td>@weather.City, @weather.Country</td></tr>
+            <tr><th>Time (UTC)</th><td>@weather.TimeUtc.ToString("yyyy-MM-dd HH:mm")</td></tr>
+            <tr><th>Sky conditions</th><td>@weather.SkyConditions</td></tr>
+            <tr><th>Temperature</th><td>@weather.TemperatureFahrenheit °F / @weather.TemperatureCelsius °C</td></tr>
+            <tr><th>Dew point</th><td>@weather.DewPointFahrenheit °F / @weather.DewPointCelsius °C</td></tr>
+            <tr><th>Relative humidity</th><td>@weather.RelativeHumidity %</td></tr>
+            <tr><th>Wind</th><td>@weather.WindSpeed mph, @weather.WindDirection°</td></tr>
+            <tr><th>Visibility</th><td>@weather.Visibility m</td></tr>
+            <tr><th>Pressure</th><td>@weather.Pressure hPa</td></tr>
+        </tbody>
+    </table>
+
+    <h4>Save a note</h4>
+    <div class="mb-2" style="max-width: 500px;">
+        <textarea class="form-control" rows="3" maxlength="500" @bind="noteContent" placeholder="e.g. Heavy rain in the afternoon"></textarea>
+    </div>
+    <button class="btn btn-primary" @onclick="SaveNote" disabled="@isSaving">Save note</button>
+
+    @if (noteMessage != null)
+    {
+        <div class="alert @(noteSaved ? "alert-success" : "alert-danger") mt-3" style="max-width: 500px;">@noteMessage</div>
+    }
+}
+
+@code {
+    private List<CountryItem> countries = new List<CountryItem>();
+    private List<CityItem> cities = new List<CityItem>();
+    private WeatherItem? weather;
+
+    private string selectedCountryCode = string.Empty;
+    private string selectedCityName = string.Empty;
+    private string noteContent = string.Empty;
+
+    private bool isLoadingWeather;
+    private bool isSaving;
+    private bool noteSaved;
+    private string? noteMessage;
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            countries = await Http.GetFromJsonAsync<List<CountryItem>>("api/countries") ?? new List<CountryItem>();
+        }
+        catch (Exception)
+        {
+            errorMessage = "Could not load countries. Is the API running?";
+        }
+    }
+
+    private async Task OnCountryChanged(ChangeEventArgs e)
+    {
+        selectedCountryCode = e.Value?.ToString() ?? string.Empty;
+        cities = new List<CityItem>();
+        weather = null;
+        noteMessage = null;
+        errorMessage = null;
+
+        if (selectedCountryCode == string.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            cities = await Http.GetFromJsonAsync<List<CityItem>>($"api/countries/{selectedCountryCode}/cities") ?? new List<CityItem>();
+        }
+        catch (Exception)
+        {
+            errorMessage = "Could not load cities.";
+        }
+    }
+
+    private async Task OnCityChanged(ChangeEventArgs e)
+    {
+        selectedCityName = e.Value?.ToString() ?? string.Empty;
+        weather = null;
+        noteMessage = null;
+        errorMessage = null;
+
+        if (selectedCityName == string.Empty)
+        {
+            return;
+        }
+
+        isLoadingWeather = true;
+        try
+        {
+            var response = await Http.GetAsync($"api/weather/{Uri.EscapeDataString(selectedCityName)}");
+            if (response.IsSuccessStatusCode)
+            {
+                weather = await response.Content.ReadFromJsonAsync<WeatherItem>();
+            }
+            else
+            {
+                errorMessage = $"Could not load weather ({(int)response.StatusCode}).";
+            }
+        }
+        catch (Exception)
+        {
+            errorMessage = "Could not load weather.";
+        }
+        finally
+        {
+            isLoadingWeather = false;
+        }
+    }
+
+    private async Task SaveNote()
+    {
+        isSaving = true;
+        noteMessage = null;
+
+        try
+        {
+            var payload = new
+            {
+                CityName = selectedCityName,
+                CountryCode = selectedCountryCode,
+                Content = noteContent
+            };
+
+            var response = await Http.PostAsJsonAsync("api/weather/notes", payload);
+
+            if (response.IsSuccessStatusCode)
+            {
+                var created = await response.Content.ReadFromJsonAsync<CreatedItem>();
+                noteSaved = true;
+                noteMessage = $"Note saved (id: {created?.Id}).";
+                noteContent = string.Empty;
+            }
+            else
+            {
+                var problem = await response.Content.ReadFromJsonAsync<ProblemItem>();
+                noteSaved = false;
+                noteMessage = problem?.Errors != null
+                    ? string.Join(" ", problem.Errors.SelectMany(x => x.Value))
+                    : problem?.Title ?? "Could not save note.";
+            }
+        }
+        catch (Exception)
+        {
+            noteSaved = false;
+            noteMessage = "Could not save note.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    // Model sederhana untuk membaca JSON dari API
+    public class CountryItem
+    {
+        public string Code { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+    }
+
+    public class CityItem
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public string CountryCode { get; set; } = string.Empty;
+    }
+
+    public class WeatherItem
+    {
+        public string City { get; set; } = string.Empty;
+        public string Country { get; set; } = string.Empty;
+        public DateTime TimeUtc { get; set; }
+        public double WindSpeed { get; set; }
+        public int WindDirection { get; set; }
+        public int Visibility { get; set; }
+        public int Pressure { get; set; }
+        public string SkyConditions { get; set; } = string.Empty;
+        public double TemperatureFahrenheit { get; set; }
+        public double TemperatureCelsius { get; set; }
+        public double DewPointFahrenheit { get; set; }
+        public double DewPointCelsius { get; set; }
+        public int RelativeHumidity { get; set; }
+    }
+
+    public class CreatedItem
+    {
+        public Guid Id { get; set; }
+    }
+
+    public class ProblemItem
+    {
+        public string? Title { get; set; }
+        public Dictionary<string, string[]>? Errors { get; set; }
+    }
+}
